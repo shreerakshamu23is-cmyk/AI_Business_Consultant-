@@ -16,5 +16,9 @@ chromadb>=0.4.0
 # Optimization Engine
 ortools>=9.8.0
 
+# Database (Supabase) — add keys to .env to activate
+supabase>=2.0.0
+python-dotenv>=1.0.0
+
 # Already in Python stdlib (no install needed):
 # json, logging, collections, typing, datetime, uuid, copy, os, enum, re, statistics, dataclasses, random, math
