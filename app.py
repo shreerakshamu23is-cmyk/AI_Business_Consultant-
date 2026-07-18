@@ -1,8 +1,4 @@
 import streamlit as st
-import pandas as pd
-import plotly.graph_objects as go
-import time
-import json
 from bcos.agent import execute_advisory_cycle
 from bcos.core.event_bus import get_event_bus
 
@@ -164,7 +160,7 @@ if st.session_state.is_running:
         elif event == "GOVERNANCE_FAIL":
             msg = f"🔴 [GOVERNANCE] Blocked: {payload.get('reason')}"
         elif event == "GEMMA_PARSE_FAIL":
-            msg = f"⚠️ [ERROR] Model output parsing failed, retrying..."
+            msg = "⚠️ [ERROR] Model output parsing failed, retrying..."
             
         logs.append(msg)
         
