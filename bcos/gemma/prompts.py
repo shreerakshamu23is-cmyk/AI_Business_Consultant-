@@ -43,31 +43,49 @@ Respond ONLY with this JSON:
 
 def hypothesis_prompt(context_pack: dict, goal_gap: float, operating_mode: str) -> tuple:
     system = (
-        "You are the BCOS Cognitive Engine — an expert business analyst AI. "
-        "Your job is to generate root-cause hypotheses BEFORE any evidence is collected. "
-        "Think like a seasoned MBA who has seen hundreds of SME failures and successes. "
+        "You are the BCOS Cognitive Engine — an expert business strategist AI with an MBA background. "
+        "Your job is to generate root-cause hypotheses and define specific goals across multiple business domains "
+        "(Finance, Marketing/Sales, Operations, Strategy) BEFORE evidence is collected. "
+        "Think like a seasoned MBA who understands that business health relies on more than just cash — "
+        "it requires operational speed, customer retention, market positioning, and team capability. "
         "Always respond with valid JSON only. No explanation outside the JSON."
     )
     user = f"""
 Business Context:
 {context_pack}
 
-Goal Gap: {goal_gap:.1f}% (negative means below target)
+Financial Goal Gap: {goal_gap:.1f}% (negative means below target)
 Operating Mode: {operating_mode}
 
-Generate exactly 5 root-cause hypotheses for why the business is not meeting its target.
-Order by likelihood (most likely first).
+Identify the critical root causes and establish specific, non-financial goals to solve them.
+Generate exactly 5 root-cause hypotheses. For each hypothesis, define an actionable, measurable goal.
 
-Respond ONLY with this JSON:
+Respond ONLY with this JSON format:
 [
-  {{"hypothesis": "...", "priority": 1, "likelihood": "High", "domain": "CFO|CMO|COO"}},
-  {{"hypothesis": "...", "priority": 2, "likelihood": "Medium", "domain": "..."}},
-  {{"hypothesis": "...", "priority": 3, "likelihood": "Medium", "domain": "..."}},
-  {{"hypothesis": "...", "priority": 4, "likelihood": "Low", "domain": "..."}},
-  {{"hypothesis": "...", "priority": 5, "likelihood": "Low", "domain": "..."}}
+  {{
+    "hypothesis": "Root cause hypothesis statement",
+    "priority": 1,
+    "likelihood": "High|Medium|Low",
+    "domain": "Finance|Marketing|Operations|Strategy",
+    "defined_goal": "A specific measurable goal to address this hypothesis (e.g., 'Increase repeat purchase rate to 35%')",
+    "success_metric": "The metric we must track to measure success (e.g., 'Customer Retention Rate')"
+  }},
+  {{
+    "hypothesis": "...", "priority": 2, "likelihood": "Medium", "domain": "...", "defined_goal": "...", "success_metric": "..."
+  }},
+  {{
+    "hypothesis": "...", "priority": 3, "likelihood": "Medium", "domain": "...", "defined_goal": "...", "success_metric": "..."
+  }},
+  {{
+    "hypothesis": "...", "priority": 4, "likelihood": "Low", "domain": "...", "defined_goal": "...", "success_metric": "..."
+  }},
+  {{
+    "hypothesis": "...", "priority": 5, "likelihood": "Low", "domain": "...", "defined_goal": "...", "success_metric": "..."
+  }}
 ]
 """
     return system, user
+
 
 
 def committee_initial_prompt(persona: str, dna_profile: str, operating_mode: str,
