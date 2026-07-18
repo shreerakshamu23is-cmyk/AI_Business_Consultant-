@@ -61,10 +61,10 @@ def calculate_health_score(revenue: float, expenses: float, profit: float) -> in
         score += 20
     elif expense_ratio < 75:
         score += 10
-    elif expense_ratio > 85:
-        score -= 10
     elif expense_ratio > 95:
         score -= 20
+    elif expense_ratio > 85:
+        score -= 10
 
     return max(0, min(100, score))
 

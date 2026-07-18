@@ -2,6 +2,7 @@ import streamlit as st
 from typing import List
 from bcos.agent import execute_advisory_cycle
 from bcos.core.event_bus import get_event_bus
+from bcos.core.memory.manager import get_memory_manager
 
 # ── CONFIG & STYLING ──────────────────────────────────────────────────────────
 
@@ -83,6 +84,8 @@ if 'workspace' not in st.session_state:
     st.session_state.workspace = None
 if 'is_running' not in st.session_state:
     st.session_state.is_running = False
+if 'bus_subscribed' not in st.session_state:
+    st.session_state.bus_subscribed = False
 
 # ── HELPER: RENDER GLASS CARD ─────────────────────────────────────────────────
 
@@ -173,14 +176,16 @@ if st.session_state.is_running:
         
         log_container.markdown(log_html, unsafe_allow_html=True)
     
-    # Subscribe UI to bus
-    bus.subscribe("STATE_CHANGE", ui_event_logger)
-    bus.subscribe("HYPOTHESES_READY", ui_event_logger)
-    bus.subscribe("DEBATE_PERSONA", ui_event_logger)
-    bus.subscribe("CONFIDENCE_UPDATE", ui_event_logger)
-    bus.subscribe("GOVERNANCE_FAIL", ui_event_logger)
-    bus.subscribe("GEMMA_PARSE_FAIL", ui_event_logger)
-    bus.subscribe("CYCLE_COMPLETE", ui_event_logger)
+    # Subscribe UI to bus (only once per session — prevents duplicate handlers on Streamlit rerun)
+    if not st.session_state.bus_subscribed:
+        bus.subscribe("STATE_CHANGE", ui_event_logger)
+        bus.subscribe("HYPOTHESES_READY", ui_event_logger)
+        bus.subscribe("DEBATE_PERSONA", ui_event_logger)
+        bus.subscribe("CONFIDENCE_UPDATE", ui_event_logger)
+        bus.subscribe("GOVERNANCE_FAIL", ui_event_logger)
+        bus.subscribe("GEMMA_PARSE_FAIL", ui_event_logger)
+        bus.subscribe("CYCLE_COMPLETE", ui_event_logger)
+        st.session_state.bus_subscribed = True
 
     with st.spinner("BCOS is thinking..."):
         # Run the cycle
@@ -322,11 +327,14 @@ if st.session_state.workspace:
         # Approval Actions
         st.markdown("---")
         ac1, ac2, ac3, _ = st.columns([1, 1, 1, 3])
+        memory_mgr = get_memory_manager()
         with ac1:
             if st.button("✅ Approve Plan", use_container_width=True):
+                memory_mgr.log_decision(ws, owner_approved=True)
                 st.success("🎉 Plan Approved! The decision has been permanently logged to the Long-Term Memory.")
         with ac2:
             if st.button("❌ Reject", use_container_width=True):
+                memory_mgr.log_decision(ws, owner_approved=False)
                 st.warning("🔴 Plan Rejected. BCOS has logged this feedback to adjust future expert committee weights.")
         with ac3:
             if st.button("📄 Export PDF", use_container_width=True):

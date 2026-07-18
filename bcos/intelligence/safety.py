@@ -9,7 +9,6 @@ Contains the advanced financial intelligence safety nets:
 """
 
 import logging
-import random
 from bcos.tools.financial import get_benchmark
 from bcos.core.event_bus import get_event_bus
 

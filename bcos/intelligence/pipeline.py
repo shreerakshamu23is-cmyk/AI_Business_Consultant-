@@ -14,12 +14,29 @@ from bcos.gemma.prompts import (
     reflection_prompt, ceo_synthesis_prompt,
 )
 from bcos.core.event_bus import get_event_bus
+from bcos.core.state_machine import BCOSStateMachine, BCOSState
 from bcos.tools.financial import calculate_kpis, compare_to_benchmark, generate_scorecard, generate_alerts
 from bcos.tools.simulator import simulate
 from bcos.tools.forecast import opportunity_scan
+from bcos.tools.registry import select_tools_for_question
 
 logger = logging.getLogger("bcos.intelligence")
 bus    = get_event_bus()
+
+# Shared state machine — same instance used by agent.py
+_state_machine = None
+
+def set_state_machine(sm: BCOSStateMachine):
+    """Called by agent.py to inject the shared state machine."""
+    global _state_machine
+    _state_machine = sm
+
+def _transition(state: BCOSState, cycle_id: str = ""):
+    """Transition state machine if available, otherwise emit directly."""
+    if _state_machine:
+        _state_machine.transition(state, cycle_id)
+    else:
+        bus.emit("STATE_CHANGE", {"to": state.value, "cycle_id": cycle_id})
 
 # ── GOVERNANCE RULES ──────────────────────────────────────────────────────────
 
@@ -36,7 +53,7 @@ GOVERNANCE_RULES = {
 
 def run_hypothesis_engine(workspace: dict) -> dict:
     """Generate 5 root-cause hypotheses before collecting any evidence."""
-    bus.emit("STATE_CHANGE", {"to": "hypothesizing", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.HYPOTHESIZING, workspace["cycle_id"])
 
     from bcos.core.workspace import get_context_pack
     context = get_context_pack(workspace)
@@ -74,7 +91,11 @@ def _default_hypotheses(workspace: dict) -> list:
 
 def collect_evidence(workspace: dict) -> dict:
     """Run analytical tools and collect evidence for each hypothesis."""
-    bus.emit("STATE_CHANGE", {"to": "collecting", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.COLLECTING, workspace["cycle_id"])
+
+    # Use Tool Registry to decide which tools to run
+    selected_tools = select_tools_for_question(workspace.get("owner_question", ""))
+    logger.info("[Evidence] Tool Registry selected: %s", selected_tools)
 
     rev  = workspace["current_revenue"]
     exp  = workspace["current_expenses"]
@@ -116,7 +137,7 @@ def collect_evidence(workspace: dict) -> dict:
 
 def fuse_evidence(workspace: dict) -> dict:
     """Merge evidence, flag contradictions, build unified evidence object."""
-    bus.emit("STATE_CHANGE", {"to": "fusing", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.FUSING, workspace["cycle_id"])
 
     ev = workspace["evidence"]
     kpis = ev.get("kpis", {})
@@ -157,7 +178,7 @@ def fuse_evidence(workspace: dict) -> dict:
 
 def run_committee_debate(workspace: dict) -> dict:
     """Run CFO, CMO, COO, and Devil's Advocate debate in sequence."""
-    bus.emit("STATE_CHANGE", {"to": "debating", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.DEBATING, workspace["cycle_id"])
 
     opinions = {}
     personas = ["CFO", "CMO", "COO", "Devil's Advocate"]
@@ -199,7 +220,7 @@ def _default_opinion(persona: str) -> dict:
 
 def run_reflection(workspace: dict, max_cycles: int = 3) -> dict:
     """Reason → Critique → Improve until confidence ≥ 80% or max_cycles reached."""
-    bus.emit("STATE_CHANGE", {"to": "reflecting", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.REFLECTING, workspace["cycle_id"])
 
     draft_strategy = {
         "question":      workspace["owner_question"],
@@ -251,7 +272,7 @@ def run_reflection(workspace: dict, max_cycles: int = 3) -> dict:
 
 def run_governance(workspace: dict) -> dict:
     """Hard rule checks. Blocks strategies that violate financial or policy rules."""
-    bus.emit("STATE_CHANGE", {"to": "governing", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.GOVERNING, workspace["cycle_id"])
 
     failures = []
     warnings = []
@@ -271,8 +292,13 @@ def run_governance(workspace: dict) -> dict:
 
     # Check 3: High loan interest (detect from owner question)
     q = workspace.get("owner_question", "").lower()
-    if "18%" in q or "20%" in q or "24%" in q:
-        failures.append(f"🔴 Governance BLOCK: Loan interest exceeds {GOVERNANCE_RULES['max_loan_interest']}% policy limit")
+    if "loan" in q or "interest" in q or "borrow" in q:
+        import re
+        pcts = re.findall(r'(\d+(?:\.\d+)?)\s*%', q)
+        for pct_str in pcts:
+            pct_val = float(pct_str)
+            if pct_val > GOVERNANCE_RULES["max_loan_interest"]:
+                failures.append(f"🔴 Governance BLOCK: Mentioned interest rate {pct_val}% exceeds {GOVERNANCE_RULES['max_loan_interest']}% policy limit")
 
     workspace["governance_passed"]   = len(failures) == 0
     workspace["governance_failures"] = failures
@@ -289,7 +315,7 @@ def run_governance(workspace: dict) -> dict:
 
 def run_ceo_synthesis(workspace: dict) -> dict:
     """Final CEO synthesis — produces the full Reasoning Trace."""
-    bus.emit("STATE_CHANGE", {"to": "synthesizing", "cycle_id": workspace["cycle_id"]})
+    _transition(BCOSState.SYNTHESIZING, workspace["cycle_id"])
 
     from bcos.core.workspace import get_context_pack
     system, user = ceo_synthesis_prompt(

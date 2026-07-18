@@ -96,7 +96,7 @@ def check_ollama_health() -> bool:
     try:
         resp = requests.get(f"{OLLAMA_HOST}/api/tags", timeout=5)
         models = [m["name"] for m in resp.json().get("models", [])]
-        if MODEL_NAME not in models:
+        if not any(m.startswith(MODEL_NAME.split(":")[0]) for m in models):
             logger.warning(
                 "[Gemma] Model '%s' not found. Available: %s", MODEL_NAME, models
             )
