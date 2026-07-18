@@ -1,4 +1,5 @@
 import streamlit as st
+from typing import List
 from bcos.agent import execute_advisory_cycle
 from bcos.core.event_bus import get_event_bus
 
@@ -143,7 +144,7 @@ if st.session_state.is_running:
     bus = get_event_bus()
     
     # We will simulate the live log by capturing events
-    logs: list[str] = []
+    logs: List[str] = []
     
     def ui_event_logger(payload):
         event = payload.get("_event")
