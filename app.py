@@ -86,6 +86,10 @@ _init("target_margin", 20.0)
 _init("risk_tolerance", "Balanced")
 _init("owner_constraints", [])
 _init("ask_question", "My margin is below target. What should I do to fix it? Is a loan a good idea?")
+_init("auto_mode", False)
+_init("auto_interval", 60)
+_init("cycle_count", 0)
+
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
 
@@ -183,10 +187,56 @@ else:
                     if st.button("🗑️ Clear"):
                         st.session_state.owner_constraints = []
                         st.rerun()
-            if st.button("🚀 Run Full Advisory Cycle", use_container_width=True):
-                st.session_state.is_running = True
+            # Autonomous Mode Controller
+            st.write("---")
+            st.write("##### 🤖 Autonomous Mode Settings")
+            auto_enabled = st.checkbox("Enable 100% Autonomous Mode (Loop)", value=st.session_state.auto_mode)
+            
+            if auto_enabled != st.session_state.auto_mode:
+                st.session_state.auto_mode = auto_enabled
+                if auto_enabled:
+                    from bcos.intelligence.scheduler import start_autonomous_loop
+                    
+                    def handle_auto_cycle(ws):
+                        st.session_state.workspace = ws
+                        st.session_state.cycle_count += 1
+                        # Force a Streamlit rerun from background thread
+                        try:
+                            st.rerun()
+                        except Exception:
+                            pass
+                            
+                    params = {
+                        "question": st.session_state.ask_question,
+                        "revenue": st.session_state.revenue,
+                        "expenses": st.session_state.expenses,
+                        "cash": st.session_state.cash,
+                        "target_margin": st.session_state.target_margin,
+                        "business_name": st.session_state.business_name,
+                        "industry": st.session_state.industry,
+                        "owner_constraints": st.session_state.owner_constraints
+                    }
+                    start_autonomous_loop(handle_auto_cycle, interval_seconds=st.session_state.auto_interval, params_provider=lambda: params)
+                    st.success("🤖 Autonomous loop started! BCOS is now running in the background.")
+                else:
+                    from bcos.intelligence.scheduler import stop_autonomous_loop
+                    stop_autonomous_loop()
+                    st.warning("🛑 Autonomous loop stopped.")
                 st.rerun()
+
+            if st.session_state.auto_mode:
+                st.info(f"🔄 Autonomous Loop Active. Completed runs: {st.session_state.cycle_count}. Re-running every {st.session_state.auto_interval} seconds.")
+                if st.button("Stop Loop Now"):
+                    from bcos.intelligence.scheduler import stop_autonomous_loop
+                    stop_autonomous_loop()
+                    st.session_state.auto_mode = False
+                    st.rerun()
+            else:
+                if st.button("🚀 Run Single Advisory Cycle", use_container_width=True):
+                    st.session_state.is_running = True
+                    st.rerun()
             st.markdown("</div>", unsafe_allow_html=True)
+
         with col2:
             st.markdown("<div class='glass-card'>", unsafe_allow_html=True)
             st.markdown("<h3>⚡ What BCOS Will Run</h3>", unsafe_allow_html=True)
