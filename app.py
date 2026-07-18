@@ -143,7 +143,7 @@ if st.session_state.is_running:
     bus = get_event_bus()
     
     # We will simulate the live log by capturing events
-    logs = []
+    logs: list[str] = []
     
     def ui_event_logger(payload):
         event = payload.get("_event")
