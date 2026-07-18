@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.bcos_memory/
+test_agent.py
+.streamlit/
+.ipynb_checkpoints/
+.DS_Store
+*.log
