@@ -4,5 +4,17 @@
 requests>=2.28.0
 streamlit>=1.28.0
 
+# Charts & Visualisation
+plotly>=5.18.0
+
+# Knowledge Graph
+networkx>=3.2.0
+
+# Vector Memory (semantic retrieval)
+chromadb>=0.4.0
+
+# Optimization Engine
+ortools>=9.8.0
+
 # Already in Python stdlib (no install needed):
-# json, logging, collections, typing, datetime, uuid, copy, os, enum, re, statistics, dataclasses
+# json, logging, collections, typing, datetime, uuid, copy, os, enum, re, statistics, dataclasses, random, math

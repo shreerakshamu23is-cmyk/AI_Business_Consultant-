@@ -21,6 +21,8 @@ def create_workspace(
     operating_mode: str = "Normal",
     lifecycle_stage: str = "Operations",
     owner_question: str = "",
+    owner_constraints: list = None,
+    tone_profile: str = "Standard",
 ) -> dict:
     """
     Create a fresh workspace for a new cognitive cycle.
@@ -33,6 +35,9 @@ def create_workspace(
         else 0.0
     )
     goal_gap = round(current_margin - target_margin, 2)
+
+    if owner_constraints is None:
+        owner_constraints = []
 
     return {
         # Identity
@@ -62,6 +67,10 @@ def create_workspace(
         "stress_tests":         [],
         "goal_valid":           True,
 
+        # Human-Like Advisor additions
+        "owner_constraints":    owner_constraints,
+        "tone_profile":         tone_profile,
+
         # Cognitive fields
         "mission":              "Maximize business success and minimize risk",
         "current_goal":         f"Increase margin to {target_margin}%",
@@ -89,6 +98,39 @@ def create_workspace(
         "loop_count":           0,
         "parse_fails":          0,
         "status":               "running",   # running | stuck | done | failed
+
+        # ── v2.0 Advanced Intelligence Fields ───────────────────────────────────
+        # Monte Carlo + Digital Twin
+        "monte_carlo":          None,
+        "digital_twin":         None,
+
+        # Bayesian Confidence
+        "bayesian_confidence":  None,
+
+        # OR-Tools Optimization
+        "optimization":         None,
+
+        # Knowledge Graph
+        "kg_insights":          None,
+
+        # GraphRAG retrieval
+        "graphrag_context":     None,
+
+        # Break-Even + Working Capital
+        "breakeven":            None,
+        "working_capital":      None,
+
+        # Owner Bias Detection
+        "bias_alerts":          None,
+
+        # Dynamic Trust Scores
+        "trust_scores":         {},
+
+        # v2.0 Extended Intelligence
+        "competitor_intelligence": None,
+        "peer_cohort":            None,
+        "tax_calendar":           None,
+        "industry_plugin":        None,
     }
 
 

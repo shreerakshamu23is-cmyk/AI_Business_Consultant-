@@ -1,7 +1,8 @@
 """
 BCOS Intelligence — Full Cognitive Pipeline
 ============================================
-hypothesis → fusion → committee → reflection → confidence → governance → learning
+hypothesis → GraphRAG → evidence → fusion → committee → reflection (Bayesian) → governance →
+Monte Carlo → Digital Twin → OR-Tools → Break-Even → Working Capital → CEO synthesis → learning
 
 Each function takes the workspace dict, modifies it, and returns it.
 The cognitive loop in agent.py chains these together.
@@ -10,15 +11,20 @@ The cognitive loop in agent.py chains these together.
 import logging
 from bcos.gemma.client import ask_gemma_json
 from bcos.gemma.prompts import (
-    hypothesis_prompt, committee_prompt,
+    hypothesis_prompt, committee_initial_prompt,
+    devils_advocate_critique_prompt, committee_rebuttal_prompt,
     reflection_prompt, ceo_synthesis_prompt,
 )
 from bcos.core.event_bus import get_event_bus
 from bcos.core.state_machine import BCOSStateMachine, BCOSState
-from bcos.tools.financial import calculate_kpis, compare_to_benchmark, generate_scorecard, generate_alerts
+from bcos.tools.financial import (
+    calculate_kpis, compare_to_benchmark, generate_scorecard,
+    generate_alerts, calculate_breakeven, calculate_working_capital
+)
 from bcos.tools.simulator import simulate
 from bcos.tools.forecast import opportunity_scan
 from bcos.tools.registry import select_tools_for_question
+
 
 logger = logging.getLogger("bcos.intelligence")
 bus    = get_event_bus()
@@ -128,9 +134,22 @@ def collect_evidence(workspace: dict) -> dict:
         "simulation":    simulation,
     }
 
+    # ── GraphRAG: Semantic retrieval + Knowledge Graph context ───────────────────
+    try:
+        from bcos.knowledge.vector_store import graphrag_retrieve
+        graphrag_context = graphrag_retrieve(workspace.get("owner_question", ""), workspace)
+        workspace["graphrag_context"] = graphrag_context
+        workspace["kg_insights"]      = graphrag_context.get("kg_insights")
+        bus.emit("GRAPHRAG_COMPLETE", {"cycle_id": workspace["cycle_id"],
+                                       "has_context": graphrag_context.get("has_context")})
+        logger.info("[GraphRAG] Retrieved context. Has history: %s", graphrag_context.get("has_context"))
+    except Exception as e:
+        logger.warning("[GraphRAG] Skipped: %s", e)
+
     logger.info("[Evidence] Collected %d data sources", len(workspace["evidence"]))
     bus.emit("EVIDENCE_COLLECTED", {"cycle_id": workspace["cycle_id"]})
     return workspace
+
 
 
 # ── 3. EVIDENCE FUSION ────────────────────────────────────────────────────────
@@ -177,31 +196,78 @@ def fuse_evidence(workspace: dict) -> dict:
 # ── 4. COMMITTEE DEBATE ───────────────────────────────────────────────────────
 
 def run_committee_debate(workspace: dict) -> dict:
-    """Run CFO, CMO, COO, and Devil's Advocate debate in sequence."""
+    """Run CFO, CMO, COO, and Devil's Advocate debate in a multi-turn boardroom style."""
     _transition(BCOSState.DEBATING, workspace["cycle_id"])
 
-    opinions = {}
-    personas = ["CFO", "CMO", "COO", "Devil's Advocate"]
+    initial_opinions = {}
+    personas = ["CFO", "CMO", "COO"]
+    constraints = workspace.get("owner_constraints", [])
 
+    # Round 1: CFO, CMO, COO initial assessments
     for persona in personas:
-        bus.emit("DEBATE_PERSONA", {"cycle_id": workspace["cycle_id"], "persona": persona})
-        system, user = committee_prompt(
+        bus.emit("DEBATE_PERSONA", {"cycle_id": workspace["cycle_id"], "persona": f"{persona} (Initial)"})
+        system, user = committee_initial_prompt(
             persona=persona,
             dna_profile=workspace["dna_profile"],
             operating_mode=workspace["operating_mode"],
             fused_evidence=workspace["fused_evidence"]["summary"],
             hypotheses=workspace["hypotheses"],
-            plan=workspace.get("possible_strategies", ["No plan yet"]),
+            constraints=constraints,
         )
         result = ask_gemma_json(user, system=system)
         if isinstance(result, dict) and result.get("parse_error"):
             workspace["parse_fails"] += 1
             bus.emit("GEMMA_PARSE_FAIL", {"cycle_id": workspace["cycle_id"]})
             result = _default_opinion(persona)
-        opinions[persona] = result
-        logger.info("[Committee] %s: %s", persona, result.get("position", "?"))
+        initial_opinions[persona] = result
+        logger.info("[Committee] %s Initial: %s", persona, result.get("position", "?"))
 
-    workspace["committee_opinions"] = opinions
+    # Round 2: Devil's Advocate critique
+    bus.emit("DEBATE_PERSONA", {"cycle_id": workspace["cycle_id"], "persona": "Devil's Advocate"})
+    da_system, da_user = devils_advocate_critique_prompt(
+        dna_profile=workspace["dna_profile"],
+        operating_mode=workspace["operating_mode"],
+        fused_evidence=workspace["fused_evidence"]["summary"],
+        hypotheses=workspace["hypotheses"],
+        initial_opinions=initial_opinions,
+        constraints=constraints,
+    )
+    da_result = ask_gemma_json(da_user, system=da_system)
+    if isinstance(da_result, dict) and da_result.get("parse_error"):
+        workspace["parse_fails"] += 1
+        bus.emit("GEMMA_PARSE_FAIL", {"cycle_id": workspace["cycle_id"]})
+        da_result = _default_opinion("Devil's Advocate")
+    logger.info("[Committee] Devil's Advocate: %s", da_result.get("position", "?"))
+
+    # Round 3: CFO, CMO, COO rebuttals and adjustments
+    final_opinions = {}
+    for persona in personas:
+        bus.emit("DEBATE_PERSONA", {"cycle_id": workspace["cycle_id"], "persona": f"{persona} (Rebuttal)"})
+        reb_system, reb_user = committee_rebuttal_prompt(
+            persona=persona,
+            dna_profile=workspace["dna_profile"],
+            operating_mode=workspace["operating_mode"],
+            fused_evidence=workspace["fused_evidence"]["summary"],
+            initial_opinion=initial_opinions[persona],
+            devils_advocate_critique=da_result,
+            constraints=constraints,
+        )
+        result = ask_gemma_json(reb_user, system=reb_system)
+        if isinstance(result, dict) and result.get("parse_error"):
+            workspace["parse_fails"] += 1
+            bus.emit("GEMMA_PARSE_FAIL", {"cycle_id": workspace["cycle_id"]})
+            result = initial_opinions[persona]  # Fallback to initial
+        final_opinions[persona] = result
+        logger.info("[Committee] %s Final: %s", persona, result.get("position", "?"))
+
+    # Synthesize everything for the reflection stage
+    workspace["committee_opinions"] = {
+        "CFO": final_opinions["CFO"],
+        "CMO": final_opinions["CMO"],
+        "COO": final_opinions["COO"],
+        "Devil's Advocate": da_result
+    }
+    
     bus.emit("DEBATE_COMPLETE", {"cycle_id": workspace["cycle_id"]})
     return workspace
 
@@ -265,7 +331,30 @@ def run_reflection(workspace: dict, max_cycles: int = 3) -> dict:
             break
 
     workspace["possible_strategies"] = [draft_strategy]
+
+    # ── Bayesian Confidence Update ──────────────────────────────────────────────
+    try:
+        from bcos.intelligence.bayesian import (
+            estimate_prior_from_memory, build_evidence_signals, bayesian_confidence_update
+        )
+        prior   = estimate_prior_from_memory()
+        signals = build_evidence_signals(workspace)
+        bayesian_result = bayesian_confidence_update(prior, signals)
+        workspace["bayesian_confidence"] = bayesian_result
+        # Blend Bayesian posterior with LLM confidence (60/40 weight)
+        llm_confidence      = workspace["confidence"]
+        bayesian_confidence = bayesian_result["posterior_confidence"]
+        workspace["confidence"] = round(0.6 * bayesian_confidence + 0.4 * llm_confidence, 1)
+        bus.emit("BAYESIAN_UPDATE", {"cycle_id": workspace["cycle_id"],
+                                     "prior": prior,
+                                     "posterior": workspace["confidence"]})
+        logger.info("[Bayesian] Confidence updated: prior=%.1f → posterior=%.1f",
+                    prior, workspace["confidence"])
+    except Exception as e:
+        logger.warning("[Bayesian] Skipped: %s", e)
+
     return workspace
+
 
 
 # ── 6. GOVERNANCE ENGINE ──────────────────────────────────────────────────────
@@ -329,6 +418,7 @@ def run_ceo_synthesis(workspace: dict) -> dict:
             "warnings": workspace["governance_warnings"],
         },
         reflection_history=workspace["reflection_history"],
+        tone_profile=workspace.get("tone_profile", "Standard"),
     )
 
     trace = ask_gemma_json(user, system=system)
@@ -349,6 +439,190 @@ def run_ceo_synthesis(workspace: dict) -> dict:
     })
     logger.info("[CEO] Final decision ready. Confidence: %d%%", workspace["confidence"])
     return workspace
+
+
+# ── NEW: MONTE CARLO + DIGITAL TWIN ─────────────────────────────────────────────────
+
+def run_monte_carlo_and_twin(workspace: dict) -> dict:
+    """Run Monte Carlo simulation + Digital Twin on the workspace."""
+    try:
+        from bcos.intelligence.monte_carlo import run_monte_carlo
+        from bcos.intelligence.digital_twin import run_digital_twin
+
+        bus.emit("MONTE_CARLO_START", {"cycle_id": workspace["cycle_id"]})
+
+        # Baseline Monte Carlo
+        mc_result = run_monte_carlo(
+            revenue=workspace["current_revenue"],
+            expenses=workspace["current_expenses"],
+            target_margin=workspace["target_margin"],
+            n_simulations=5000,
+            horizon_months=12,
+        )
+        workspace["monte_carlo"] = mc_result
+        logger.info("[MonteCarlo] P(reach target)=%.1f%% Bankruptcy risk=%.1f%%",
+                    mc_result["probability_reach_target"], mc_result["bankruptcy_rate"])
+
+        # Digital Twin (tests action items through simulations)
+        twin_result = run_digital_twin(workspace)
+        workspace["digital_twin"] = twin_result
+        logger.info("[DigitalTwin] Baseline probability: %.1f%%", twin_result["baseline_probability"])
+
+        bus.emit("MONTE_CARLO_COMPLETE", {
+            "cycle_id":    workspace["cycle_id"],
+            "probability": mc_result["probability_reach_target"],
+        })
+    except Exception as e:
+        logger.warning("[MonteCarlo] Skipped: %s", e)
+
+    return workspace
+
+
+# ── NEW: OR-TOOLS OPTIMIZER ──────────────────────────────────────────────────────────
+
+def run_optimization(workspace: dict) -> dict:
+    """Run OR-Tools budget optimizer to find optimal resource allocation."""
+    try:
+        from bcos.intelligence.optimizer import run_budget_optimizer
+
+        # Use cash as total budget, capped at 25% of cash reserves
+        cash   = workspace["current_cash"]
+        budget = min(cash * 0.25, workspace["current_revenue"] * 0.50)
+        if budget <= 0:
+            return workspace
+
+        opt_result = run_budget_optimizer(
+            total_budget=budget,
+            revenue=workspace["current_revenue"],
+            expenses=workspace["current_expenses"],
+            industry=workspace["industry"],
+            operating_mode=workspace["operating_mode"],
+        )
+        workspace["optimization"] = opt_result
+        bus.emit("OPTIMIZATION_COMPLETE", {
+            "cycle_id": workspace["cycle_id"],
+            "method":   opt_result.get("method", "?"),
+            "top_lever":opt_result.get("top_lever", "?"),
+        })
+        logger.info("[Optimizer] Method: %s | Top lever: %s | Budget: ₹%.0f",
+                    opt_result["method"], opt_result["top_lever"], budget)
+    except Exception as e:
+        logger.warning("[Optimizer] Skipped: %s", e)
+
+    return workspace
+
+
+# ── NEW: BREAK-EVEN + WORKING CAPITAL ─────────────────────────────────────────────
+
+def run_financial_intelligence(workspace: dict) -> dict:
+    """Run Break-Even Engine and Working Capital Engine."""
+    try:
+        rev = workspace["current_revenue"]
+        exp = workspace["current_expenses"]
+
+        workspace["breakeven"]       = calculate_breakeven(rev, exp)
+        workspace["working_capital"] = calculate_working_capital(rev)
+
+        bep = workspace["breakeven"]
+        wc  = workspace["working_capital"]
+
+        # Add to yellow alerts if below break-even
+        if bep.get("gap_to_breakeven", 0) < 0:
+            workspace.setdefault("yellow_alerts", []).append(
+                f"⚠️ Below Break-Even: {bep.get('verdict', '')}"
+            )
+
+        logger.info("[FinancialIntel] BEP: ₹%.0f | CCC: %d days",
+                    bep.get("break_even_revenue", 0),
+                    wc.get("cash_conversion_cycle", 0))
+    except Exception as e:
+        logger.warning("[FinancialIntel] Skipped: %s", e)
+
+    return workspace
+
+
+# ── NEW: OWNER BIAS DETECTION ────────────────────────────────────────────────────────
+
+def run_bias_detection(workspace: dict) -> dict:
+    """Detect owner decision biases from history."""
+    try:
+        from bcos.intelligence.bias_detector import detect_owner_biases
+        bias_result = detect_owner_biases(workspace.get("owner_question", ""))
+        workspace["bias_alerts"] = bias_result
+        if bias_result:
+            logger.info("[BiasDetector] Detected %d bias(es)", bias_result.get("biases_detected", 0))
+    except Exception as e:
+        logger.warning("[BiasDetector] Skipped: %s", e)
+
+    return workspace
+
+
+# ── NEW: v2.0 FULL INTELLIGENCE BUNDLE ──────────────────────────────────────
+
+def run_v2_intelligence(workspace: dict) -> dict:
+    """Run all v2.0 intelligence modules: Competitor, Peer Cohort, Tax, Industry Plugin."""
+
+    rev    = workspace["current_revenue"]
+    exp    = workspace["current_expenses"]
+    margin = workspace["current_margin"]
+    exp_r  = round((exp / max(rev, 1)) * 100, 1)
+    ind    = workspace["industry"]
+    stage  = workspace["lifecycle_stage"]
+    mode   = workspace["operating_mode"]
+
+    # Competitor Intelligence
+    try:
+        from bcos.intelligence.competitor import assess_competitive_threats
+        competitor_data = assess_competitive_threats(ind, margin, mode)
+        workspace["competitor_intelligence"] = competitor_data
+        bus.emit("COMPETITOR_INTEL", {"cycle_id": workspace["cycle_id"],
+                                       "threat_level": competitor_data["threat_level"]})
+        logger.info("[CompetitorIntel] Threat level: %s", competitor_data["threat_level"])
+    except Exception as e:
+        logger.warning("[CompetitorIntel] Skipped: %s", e)
+
+    # Peer Cohort Benchmarking
+    try:
+        from bcos.intelligence.peer_cohort import run_peer_cohort_benchmark
+        cohort_data = run_peer_cohort_benchmark(ind, stage, rev, margin)
+        workspace["peer_cohort"] = cohort_data
+        bus.emit("PEER_COHORT", {"cycle_id": workspace["cycle_id"],
+                                  "percentile": cohort_data["percentile"]})
+        logger.info("[PeerCohort] %s vs peers: %s", ind, cohort_data["percentile"])
+    except Exception as e:
+        logger.warning("[PeerCohort] Skipped: %s", e)
+
+    # Tax & GST Calendar
+    try:
+        from bcos.intelligence.tax_calendar import get_compliance_alerts
+        tax_data = get_compliance_alerts()
+        workspace["tax_calendar"] = tax_data
+        if tax_data.get("has_urgent"):
+            workspace.setdefault("yellow_alerts", []).append(
+                f"🧾 Tax Alert: {tax_data['summary']}"
+            )
+        bus.emit("TAX_CALENDAR", {"cycle_id": workspace["cycle_id"],
+                                   "alert_count": tax_data["alert_count"]})
+        logger.info("[TaxCalendar] %d compliance alert(s)", tax_data["alert_count"])
+    except Exception as e:
+        logger.warning("[TaxCalendar] Skipped: %s", e)
+
+    # Industry Plugin
+    try:
+        from bcos.intelligence.industry_plugins import get_industry_insights
+        plugin_data = get_industry_insights(ind, margin, exp_r)
+        workspace["industry_plugin"] = plugin_data
+        # Add triggered red flags to yellow alerts
+        for flag in plugin_data.get("red_flags_triggered", []):
+            workspace.setdefault("yellow_alerts", []).append(f"🏭 Industry Alert: {flag}")
+        bus.emit("INDUSTRY_PLUGIN", {"cycle_id": workspace["cycle_id"], "industry": ind})
+        logger.info("[IndustryPlugin] Loaded %s plugin", ind)
+    except Exception as e:
+        logger.warning("[IndustryPlugin] Skipped: %s", e)
+
+    return workspace
+
+
 
 
 def _default_trace(workspace: dict) -> dict:
